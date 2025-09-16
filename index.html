@@ -1,0 +1,593 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>香港行程助手（合并版）</title>
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="theme-color" content="#071833">
+<style>
+:root{ --bg:#000; --card:#0b0f1a; --border:#0a2b6b; --ink:#fff; --muted:#c7c7cc; --accent:#1e90ff; --danger:#ff453a; }
+*{box-sizing:border-box}
+html,body{margin:0;padding:0;background:var(--bg);color:var(--ink);font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,'PingFang SC','Noto Sans SC','Microsoft Yahei',sans-serif;font-size:20px;}
+.container{max-width:760px;margin:0 auto;padding: calc(40px + env(safe-area-inset-top)) 16px 120px;}
+.titlebar{display:flex;align-items:center;justify-content:space-between;margin-bottom:16px;}
+.muted{color:var(--muted)}
+.card{background:var(--card);border:2px solid var(--border);border-radius:18px;padding:14px 14px;box-shadow:0 2px 0 rgba(0,0,0,.35);margin-bottom:14px;}
+.card h3{margin:0 0 8px;font-size:26px;font-weight:800;color:#fff}
+.row{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.pill{display:inline-block;padding:6px 14px;border-radius:999px;font-size:18px;border:2px solid var(--border);background:#08142a;color:#e6f0ff;}
+.pill.active{background:var(--accent);border-color:var(--accent);color:#fff}
+.btn{background:#0a1a36;border:2px solid var(--border);color:#fff;padding:10px 14px;border-radius:14px;font-size:18px;}
+.btn.primary{background:var(--accent);border-color:var(--accent);color:#fff}
+.btn[disabled]{opacity:.5;cursor:not-allowed}
+.list{display:flex;flex-direction:column;gap:10px}
+.sectionTitle{font-weight:800;margin:10px 0;font-size:24px}
+.daycard{background:#060b16;border:2px dashed var(--border);border-radius:14px;padding:10px;margin:10px 0}
+.timeInput{background:#08142a;color:#fff;border:2px solid var(--border);border-radius:10px;padding:8px;font-size:18px}
+.timeText{color:#e3efff}
+.timeText.conflict{color:var(--danger);font-weight:800}
+.nameInput{width:100%;}
+.danger{color:#ff453a}
+
+/* === Swipe-to-delete rows === */
+.swipe-row{position:relative;overflow:hidden;border-radius:12px;}
+.swipe-content{transition:transform .2s ease;}
+.swipe-row.open .swipe-content{transform:translateX(-84px);}
+.swipe-delete{
+  position:absolute;top:0;bottom:0;right:0;
+  width:84px;
+  background:var(--danger);color:#fff;border:none;border-radius:0 12px 12px 0;
+  font-size:16px;box-shadow:0 2px 0 rgba(0,0,0,.35);
+  display:none; /* 默认隐藏，滑开后显示 */
+}
+.swipe-row.open .swipe-delete{display:block;}
+
+/* === Floating round add button (per day) === */
+.fabAdd{
+  width:48px;height:48px;border-radius:50%;
+  background:var(--accent);color:#fff;border:2px solid var(--border);
+  font-size:28px;line-height:1;display:flex;align-items:center;justify-content:center;
+  box-shadow:0 4px 0 rgba(0,0,0,.35);cursor:pointer;margin:8px 0 2px 0;
+}
+.fabAdd:active{transform:translateY(1px);}
+
+/* Confirm dialog */
+.modal-mask{position:fixed;inset:0;background:rgba(0,0,0,.6);z-index:9999;display:flex;align-items:center;justify-content:center;}
+.modal-card{max-width:520px;background:#0b0f1a;border:2px solid var(--border);border-radius:16px;padding:16px;}
+.modal-actions{display:flex;justify-content:flex-end;gap:10px;margin-top:14px;}
+.summaryBtn{display:flex;align-items:center;justify-content:space-between;width:100%;padding:10px 14px;background:#08142a;border:2px solid var(--border);border-radius:12px;color:#fff;font-weight:700;font-size:22px}
+</style>
+</head>
+<body>
+<div class="container">
+  <div class="titlebar">
+    <div>
+      <div style="font-size:30px;font-weight:900;">香港行程助手</div>
+      <div id="dateStr" class="muted" style="font-size:18px;"></div>
+    </div>
+    <div class="row">
+      <button id="resetBtn" class="btn">重置</button>
+    </div>
+  </div>
+
+  <div class="card" id="nowCard">
+    <h3>此刻该做什么？</h3>
+    <div id="nowBlock" style="margin-top:8px;"></div>
+  </div>
+
+  <div class="card">
+    <h3>今日待办清单</h3>
+    <div class="muted">可勾选完成，自动保存</div>
+    <div id="todoList" class="list" style="margin-top:8px;"></div>
+  </div>
+
+  <div class="card">
+    <!-- 保留“展开全部行程”按钮：使用 details/summary -->
+    <details class="fold" id="foldAll" open>
+      <summary class="summaryBtn">
+        <span>全部行程（9/17–9/22）</span>
+        <span style="font-size:16px;opacity:.8;">点此展开/收起</span>
+      </summary>
+      <div id="fullPlan" style="margin-top:12px;">
+        <div class="muted">正在加载行程…</div>
+      </div>
+    </details>
+  </div>
+
+  <div class="card" id="backupShareCard">
+    <h3>备份与分享</h3>
+    <div class="muted">生成/导入 JSON 文件（包含自定义/重命名/时间调整/删除的全部修改）。</div>
+    <div class="sectionTitle">导出</div>
+    <div class="row"><button class="btn" id="btnDownloadJSON">生成 JSON 文件</button></div>
+    <div class="sectionTitle" style="margin-top:10px;">导入</div>
+    <div class="row" style="gap:8px;">
+      <button class="btn" id="btnImportJSON">从 JSON 导入</button>
+      <input type="file" id="fileJson" accept="application/json" style="display:none" />
+    </div>
+    <div class="row" style="margin-top:8px;">
+      <label class="pill"><input type="radio" name="mergeMode" value="overwrite" checked> 覆盖导入</label>
+      <label class="pill"><input type="radio" name="mergeMode" value="merge"> 合并导入</label>
+    </div>
+    <div id="importHint" class="muted" style="margin-top:8px;"></div>
+  </div>
+
+  <div class="card">
+    <h3>操作</h3>
+    <div style="margin-top:12px;">
+      <button id="saveBtn" class="btn" disabled>保存</button>
+      <span id="saveHint" class="muted" style="margin-left:10px;">已保存</span>
+      <span id="conflictHint" class="danger" style="margin-left:10px;display:none;">存在时间冲突，无法保存</span>
+    </div>
+  </div>
+</div>
+
+<script>
+/* ===== Utilities ===== */
+function fmtHM(d){ return d.toLocaleTimeString([], {hour:'2-digit', minute:'2-digit'}); }
+function fmtMD(d){ return d.getFullYear() + '/' + (d.getMonth()+1) + '/' + d.getDate(); }
+function isSameYMD(a,b){ return a.getFullYear()===b.getFullYear() && a.getMonth()===b.getMonth() && a.getDate()===b.getDate(); }
+function pad2(n){ return String(n).padStart(2,'0'); }
+
+/* ===== Base Plan ===== */
+const PLAN = {
+  days: [
+    { date: "2025-09-17", title: "抵港 → 迪士尼半日",
+      slots: [
+        { id:"arriveHKG", type:"fixed", title:"落地 + 去迪士尼乐园酒店寄存", time:["2025-09-17T11:25:00+08:00","2025-09-17T13:00:00+08:00"] },
+        { id:"disney", type:"fixed", title:"香港迪士尼（半日票）玩到闭园", time:["2025-09-17T13:30:00+08:00","2025-09-17T20:00:00+08:00"] }
+      ]
+    },
+    { date: "2025-09-18", title: "酒店慢享 → 搬到铜锣湾皇悦 → 办卡 + 行动模块",
+      slots: [
+        { id:"leisure", type:"fixed", title:"迪士尼乐园酒店慢享/退房寄存", time:["2025-09-18T08:30:00+08:00","2025-09-18T11:00:00+08:00"] },
+        { id:"moveToEmpire", type:"fixed", title:"前往铜锣湾皇悦酒店（天后站）", time:["2025-09-18T11:00:00+08:00","2025-09-18T13:00:00+08:00"] },
+        { id:"banking", type:"fixed", title:"开户（优先 HSBC One / 备选渣打临柜）", time:["2025-09-18T13:30:00+08:00","2025-09-18T14:30:00+08:00"] },
+        { id:"slot18", type:"choice", title:"可选：行动A 或 行动B",
+          choices: {
+            A: { id:"A_MOKO_18", title:"行动A｜MOKO 新世纪广场（SEVENTEEN 快闪）", time:["2025-09-18T15:00:00+08:00","2025-09-18T16:30:00+08:00"] },
+            B: { id:"B_VH_18", title:"行动B｜维港 + 星光大道 + K11 MUSEA", time:["2025-09-18T15:30:00+08:00","2025-09-18T20:00:00+08:00"] }
+          }
+        },
+        { id:"Cnight18", type:"optional", title:"（可选）行动C｜铜锣湾夜逛：登龙街美食/渣甸坊市集/时代广场", time:["2025-09-18T18:30:00+08:00","2025-09-18T20:30:00+08:00"] }
+      ]
+    },
+    { date: "2025-09-19", title: "ifc 取机 + 行动模块 + 夜逛可选",
+      slots: [
+        { id:"ifcPickup", type:"fixed", title:"前往 ifc 取 iPhone（按预约时段）", time:["2025-09-19T10:00:00+08:00","2025-09-19T12:30:00+08:00"] },
+        { id:"slot19", type:"choice", title:"可选：行动A 或 行动B（与 9/18 互补）",
+          choices: {
+            A: { id:"A_MOKO_19", title:"行动A｜MOKO 新世纪广场（SEVENTEEN 快闪）", time:["2025-09-19T13:30:00+08:00","2025-09-19T15:00:00+08:00"] },
+            B: { id:"B_VH_19", title:"行动B｜维港 + 星光大道 + K11 MUSEA", time:["2025-09-19T15:30:00+08:00","2025-09-19T20:00:00+08:00"] }
+          }
+        },
+        { id:"Cnight19", type:"optional", title:"（可选）行动C｜铜锣湾夜逛：登龙街美食/渣甸坊市集/时代广场", time:["2025-09-19T19:30:00+08:00","2025-09-19T22:30:00+08:00"] }
+      ]
+    },
+    { date: "2025-09-20", title: "室内/不晒的轻松备选（1）",
+      slots: [
+        { id:"opt1", type:"suggest", title:"海洋公园（缆车+水族馆，可加海龙王餐厅）" },
+        { id:"opt2", type:"suggest", title:"西九文化区：M+（设计/影像）+ 香港故宫（书画），午餐戏曲中心" },
+        { id:"opt3", type:"suggest", title:"尖沙咀博物馆线：艺术馆 + 科学馆 + 天文馆（串场空调）" },
+        { id:"opt4", type:"suggest", title:"中环文化地标：PMQ / 大馆 Tai Kwun / 中环街市（文创+餐饮）" },
+        { id:"opt5", type:"suggest", title:"商场主题日：太古广场 / 又一城 / 朗豪坊（地铁直达，雨天友好）" },
+        { id:"opt6", type:"suggest", title:"湾仔会展周边：金紫荆广场 + 利东街（有顶棚，吃喝逛一体）" },
+        { id:"opt7", type:"suggest", title:"铜锣湾深度：时代广场主题展 + 利园线逛街 + 登龙街美食" }
+      ]
+    },
+    { date: "2025-09-21", title: "室内/不晒的轻松备选（2）",
+      slots: [
+        { id:"opt8", type:"suggest", title:"K11 MUSEA 深度逛 + K11 Art House 观影 + 海滨休闲" },
+        { id:"opt9", type:"suggest", title:"海港城 + 1881 + 钟楼&天星码头 一线（随时入商场避暑）" },
+        { id:"opt10", type:"suggest", title:"太古城中心 + 太古坊（空调连通，餐饮丰富）" },
+        { id:"opt11", type:"suggest", title:"赤柱广场（半室外有顶棚）+ 美利楼 + 泳滩看海（挑阴天）" },
+        { id:"opt12", type:"suggest", title:"又一城 + APITA 超市采买（回程伴手礼）" }
+      ]
+    },
+    { date: "2025-09-22", title: "返程日",
+      slots: [
+        { id:"pack", type:"fixed", title:"打包退房，检查证件/充电线" },
+        { id:"toAirport", type:"fixed", title:"前往机场（A11/机场快线/的士）", time:["2025-09-22T09:30:00+08:00","2025-09-22T11:00:00+08:00"] },
+        { id:"fly", type:"fixed", title:"12:30 起飞 → 15:05 抵达无锡" }
+      ]
+    }
+  ]
+};
+
+/* ===== Storage & State ===== */
+const LS_KEY = "hk_trip_fix_times_v5_state";
+const LS_SAVED = "hk_trip_fix_times_v5_saved";
+function loadJSON(k, fallback){ try{ return JSON.parse(localStorage.getItem(k) || JSON.stringify(fallback)); }catch{ return fallback; } }
+function saveJSON(k, v){ localStorage.setItem(k, JSON.stringify(v)); }
+let appState = loadJSON(LS_KEY, {
+  selected: {"2025-09-18": null, "2025-09-19": null},
+  nights:   {"2025-09-18": false, "2025-09-19": false},
+  done: {}, times: {}, custom: {}, removed: {}, names: {}
+});
+
+/* ===== Helpers ===== */
+function getOverride(date, id){ return (appState.times?.[date]||{})[id] || null; }
+function setOverride(date, id, st, ed){
+  appState.times[date] = appState.times[date] || {};
+  if(st && ed) appState.times[date][id]={start:st,end:ed}; else delete appState.times[date][id];
+}
+function getItemTime(day, slot){
+  const id = slot.effectiveId || slot.id;
+  const ov = getOverride(day.date, id);
+  let s=null,e=null;
+  if(ov){ s=new Date(day.date+'T'+ov.start+':00'); e=new Date(day.date+'T'+ov.end+':00'); }
+  else if(slot.chosenTime){ s=new Date(slot.chosenTime[0]); e=new Date(slot.chosenTime[1]); }
+  else if(slot.time){ s=new Date(slot.time[0]||day.date+'T08:00'); e=new Date(slot.time[1]||day.date+'T09:00'); }
+  else return null;
+  return [s,e];
+}
+function enrichDay(day){
+  let items = [];
+  for(const slot of day.slots){
+    if(slot.type==='choice'){
+      const sel = appState.selected[day.date];
+      if(sel && slot.choices?.[sel]){
+        const c = slot.choices[sel];
+        items.push({...slot, effectiveId:c.id, effectiveTitle:c.title, effectiveWhere:c.where, chosenTime:c.time || slot.time});
+      }else{
+        items.push({...slot, effectiveId:slot.id, pending:true});
+      }
+    }else if(slot.type==='optional'){
+      if(appState.nights[day.date]) items.push({...slot, effectiveId:slot.id});
+    }else if(slot.type==='suggest'){
+      // 默认显示（即使没有时间）
+      items.push({...slot, effectiveId:slot.id});
+    }else{
+      items.push({...slot, effectiveId:slot.id});
+    }
+  }
+  // add custom
+  for(const ci of (appState.custom[day.date]||[])){
+    items.push({ id:ci.id, effectiveId:ci.id, type:'custom', title:ci.title, effectiveTitle:ci.title,
+      chosenTime:[ day.date+'T'+ci.start+':00', day.date+'T'+ci.end+':00' ] });
+  }
+  // filter removed
+  const rem = appState.removed[day.date]||{};
+  items = items.filter(it=>!rem[it.effectiveId]);
+  // rename
+  const names = appState.names[day.date]||{};
+  items = items.map(it=>{ const nm = names[it.effectiveId]; if(nm){ it.effectiveTitle=nm; it.title=nm; } return it; });
+  // sort by time, untimed push to bottom
+  items.sort((a,b)=>{
+    const ta=getItemTime(day,a), tb=getItemTime(day,b);
+    const va=ta?ta[0].getTime():Infinity, vb=tb?tb[0].getTime():Infinity;
+    return va-vb;
+  });
+  return items;
+}
+function findConflictsForDay(day){
+  const items = enrichDay(day);
+  const ranges = [];
+  for(const it of items){
+    const t = getItemTime(day, it);
+    if(!t) continue;
+    const [s,e] = t; if(e<=s) continue;
+    ranges.push({id:it.effectiveId, start:s.getTime(), end:e.getTime()});
+  }
+  ranges.sort((a,b)=>a.start-b.start);
+  const set = new Set();
+  for(let i=1;i<ranges.length;i++){
+    if(ranges[i].start < ranges[i-1].end){ set.add(ranges[i-1].id); set.add(ranges[i].id); }
+  }
+  return set;
+}
+function anyConflicts(){ return PLAN.days.some(d=>findConflictsForDay(d).size>0); }
+function snapshot(){ return {selected:appState.selected, nights:appState.nights, done:appState.done, times:appState.times, custom:appState.custom, removed:appState.removed, names:appState.names}; }
+function refreshSaveButton(){
+  const conflict = anyConflicts();
+  const dirty = JSON.stringify(loadJSON(LS_SAVED, {})) !== JSON.stringify(snapshot());
+  document.getElementById('saveBtn').disabled = conflict || !dirty;
+  document.getElementById('conflictHint').style.display = conflict ? 'inline' : 'none';
+  document.getElementById('saveHint').textContent = conflict ? '存在冲突，需先修改时间' : (dirty ? '有未保存更改' : '已保存');
+}
+
+/* ===== Confirm Dialog ===== */
+function confirmDialog(message, onConfirm){
+  const mask = document.createElement('div');
+  mask.className = 'modal-mask';
+  mask.innerHTML = `<div class="modal-card">
+    <div style="font-size:20px;font-weight:800;margin-bottom:6px;">确认操作</div>
+    <div class="muted" style="line-height:1.5;">${message}</div>
+    <div class="modal-actions">
+      <button id="dlgCancel" class="btn">取消</button>
+      <button id="dlgOk" class="btn primary">确定</button>
+    </div>
+  </div>`;
+  document.body.appendChild(mask);
+  mask.querySelector('#dlgCancel').onclick = ()=> document.body.removeChild(mask);
+  mask.querySelector('#dlgOk').onclick = ()=>{ document.body.removeChild(mask); try{ onConfirm&&onConfirm(); }catch(e){} };
+}
+
+/* ===== Renderers ===== */
+function renderHeader(){ document.getElementById('dateStr').textContent = fmtMD(new Date()); }
+function renderNow(){
+  const today = new Date();
+  const day = PLAN.days.find(d=>isSameYMD(new Date(d.date+'T00:00:00'), today));
+  const elNow = document.getElementById('nowBlock');
+  const elTodo = document.getElementById('todoList');
+  if(!day){ elNow.innerHTML='<div class="muted">今天不在 9/17–9/22 行程范围内。</div>'; elTodo.innerHTML='<div class="muted">今日不在行程期内。</div>'; return; }
+  const items = enrichDay(day);
+  let current=null, next=null, nowT=today.getTime();
+  for(const it of items){
+    const t=getItemTime(day,it); if(!t) continue;
+    const st=t[0].getTime(), ed=t[1].getTime();
+    if(nowT>=st && nowT<=ed){ current=it; break; }
+    if(nowT<st && !next) next=it;
+  }
+  elNow.innerHTML = '';
+  if(current){
+    const t=getItemTime(day,current);
+    elNow.innerHTML += `<div><div class="muted">正在进行</div><div style="font-size:22px;font-weight:800;">${current.effectiveTitle||current.title}</div><div class="muted">${fmtHM(t[0])}–${fmtHM(t[1])}</div></div>`;
+  }else{
+    elNow.innerHTML += '<div class="muted">当前无进行中的计划。</div>';
+  }
+  if(next){
+    const t=getItemTime(day,next);
+    elNow.innerHTML += `<div style="margin-top:8px;"><div class="muted">下一项</div><div>${next.effectiveTitle||next.title}</div><div class="muted">${fmtHM(t[0])}–${fmtHM(t[1])}</div></div>`;
+  }
+  // todo list
+  if(items.length){
+    elTodo.innerHTML = items.map(it=>{
+      const done = !!appState.done[it.effectiveId];
+      const t=getItemTime(day,it);
+      const timeStr = t ? `${fmtHM(t[0])}–${fmtHM(t[1])}` : '（未设时间）';
+      return `<div class="row" style="align-items:flex-start;"><input type="checkbox" data-id="${it.effectiveId}" ${done?'checked':''}><div><div style="${done?'text-decoration:line-through;color:#9aa0a6;':''}">${it.effectiveTitle||it.title}</div><div class="muted">${timeStr}</div></div></div>`;
+    }).join('');
+    elTodo.querySelectorAll('input[type=checkbox]').forEach(ch=>{
+      ch.addEventListener('change',()=>{ appState.done[ch.getAttribute('data-id')] = ch.checked; persist(); });
+    });
+  }else{
+    elTodo.innerHTML = '<div class="muted">今日无待办；请在“全部行程”里设置时间或选择 A/B。</div>';
+  }
+}
+function renderFull(){
+  const elFull = document.getElementById('fullPlan');
+  const parts = [];
+  for(const day of PLAN.days){
+    const items = enrichDay(day);
+    // sort by time (start asc), items without time go last
+    items.sort((a,b)=>{
+      const ta = getItemTime(day,a), tb = getItemTime(day,b);
+      if(!ta && !tb) return 0; if(!ta) return 1; if(!tb) return -1; return ta[0]-tb[0];
+    });
+    const conflicts = findConflictsForDay(day);
+    parts.push(`<div class="daycard" data-day="${day.date}">
+      <div class="sectionTitle">${day.date} · ${day.title}</div>
+      
+      ${day.slots.some(s=>s.type==='choice') ? `
+      <div class="row" style="gap:8px;margin:6px 0;">
+        <span class="muted">选择：</span>
+        <button class="pill ${appState.selected[day.date]==='A'?'active':''}" data-choose="${day.date}|A">A</button>
+        <button class="pill ${appState.selected[day.date]==='B'?'active':''}" data-choose="${day.date}|B">B</button>
+        <button class="pill ${!appState.selected[day.date]?'active':''}" data-choose="${day.date}|">暂不选择</button>
+      </div>` : ''}
+${items.length? items.map(it=>{
+        const t=getItemTime(day,it);
+        const timeStr = t ? `${fmtHM(t[0])}–${fmtHM(t[1])}` : '（未设置时间）';
+        const isConflict = t && conflicts.has(it.effectiveId);
+        const title = it.effectiveTitle || it.title;
+        return `<div class="swipe-row" data-id="${it.effectiveId}">
+          <div class="swipe-content" style="padding:8px 0;border-top:2px solid var(--border);">
+            <div style="display:flex;justify-content:space-between;gap:10px;align-items:flex-start;">
+              <div>
+                <div style="font-size:20px;font-weight:700;">${title}</div>
+                <div class="timeText ${isConflict?'conflict':''}">${timeStr}${isConflict? ' · 与同日其他安排冲突':''}</div>
+              </div>
+              <div><button class="btn" data-edit="${day.date}|${it.effectiveId}|${it.id}">Edit</button></div>
+            </div>
+          </div>
+          <button class="swipe-delete" data-del="${day.date}|${it.effectiveId}">Del</button>
+        </div>`;
+      }).join('') : '<div class="muted">暂无行动，点击右下角「＋」添加。</div>'}
+      <div style="display:flex;justify-content:flex-end;"><button class="fabAdd" data-add="${day.date}">＋</button></div>
+    </div>`);
+  }
+  elFull.innerHTML = parts.join('');
+
+  // choice toggles (top-of-daycard)
+  elFull.querySelectorAll('button[data-choose]').forEach(btn=>{
+    btn.addEventListener('click', ()=>{
+      const [date,val] = (btn.getAttribute('data-choose')||'|').split('|');
+      choosePlan(date, val || null);
+    });
+  });
+
+
+  // swipe
+  elFull.querySelectorAll('.swipe-row').forEach(row=>{
+    let sx=0, dx=0;
+    const content=row.querySelector('.swipe-content');
+    row.addEventListener('touchstart',e=>{ sx=e.touches[0].clientX; dx=0; },{passive:true});
+    row.addEventListener('touchmove',e=>{ dx=e.touches[0].clientX - sx; if(dx<0) content.style.transform=`translateX(${Math.max(dx,-84)}px)`; },{passive:true});
+    row.addEventListener('touchend',()=>{ row.classList.toggle('open', dx<-40); content.style.transform=''; });
+    row.addEventListener('dblclick',()=> row.classList.toggle('open'));
+  });
+// delete with confirm dialog
+ elFull.querySelectorAll('button[data-del]').forEach(btn=>{
+   // 统一处理函数
+   const handleDelete = () => {
+     const [date,id] = btn.getAttribute('data-del').split('|');
+     confirmDialog('确定要删除这条行动吗？该操作会记录在本地并可通过导入的 JSON 恢复。', ()=>{
+       appState.removed[date]=appState.removed[date]||{};
+       appState.removed[date][id]=true; persist(); renderAll();
+     });
+   };
+  
+   // 同时支持鼠标点击和触摸事件
+   btn.addEventListener('click', handleDelete);
+   btn.addEventListener('touchstart', (e) => {
+     e.stopPropagation(); // 防止触发滑动区域的其他事件
+     handleDelete();
+   }, { passive: false });
+ });
+  // edit
+  elFull.querySelectorAll('button[data-edit]').forEach(btn=>{
+    btn.addEventListener('click', ()=>{
+      const [date,effId,baseId] = btn.getAttribute('data-edit').split('|');
+      openTimeAndNameEditor(date, effId, baseId);
+    });
+  });
+  // add
+  elFull.querySelectorAll('button[data-add]').forEach(btn=>{
+    btn.addEventListener('click', ()=> openCreateDialog(btn.getAttribute('data-add')));
+  });
+}
+
+/* ===== Modals ===== */
+function openTimeAndNameEditor(dayStr, effId, baseId){
+  const day = PLAN.days.find(d=>d.date===dayStr);
+  if(!day) return;
+  let curName = (appState.names[dayStr]||{})[effId] || (day.slots.find(s=>s.id===baseId)||{}).title || '自定义行动';
+  let ov = (appState.times?.[dayStr]||{})[effId] || null;
+  if(!ov){
+    const slot = day.slots.find(s=>s.id===baseId);
+    let t = slot ? (slot.type==='choice' ? ((appState.selected[dayStr] && slot.choices?.[appState.selected[dayStr]]?.time) || slot.time) : slot.time) : null;
+    if(t){ const s=new Date(t[0]), e=new Date(t[1]); ov={start:pad2(s.getHours())+':'+pad2(s.getMinutes()), end:pad2(e.getHours())+':'+pad2(e.getMinutes())}; }
+    // custom fallback
+    const ci = (appState.custom[dayStr]||[]).find(x=>x.id===effId);
+    if(ci){ curName=ci.title; ov={start:ci.start,end:ci.end}; }
+  }
+  const wrap = document.createElement('div');
+  wrap.className='modal-mask';
+  wrap.innerHTML = `<div class="modal-card">
+    <div style="font-size:22px;font-weight:800;margin-bottom:10px;">编辑行动</div>
+    <div class="row" style="margin-bottom:8px;"><input id="nameInput" class="timeInput nameInput" placeholder="行动名称" value="${curName}"></div>
+    <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
+      <input id="tStart" type="time" class="timeInput" value="${ov?ov.start:''}">
+      <span>—</span>
+      <input id="tEnd" type="time" class="timeInput" value="${ov?ov.end:''}">
+    </div>
+    <div id="tErr" class="danger" style="margin-top:8px;display:none;"></div>
+    <div class="modal-actions">
+      <button id="btnCancel" class="btn">取消</button>
+      <button id="btnOk" class="btn primary">保存</button>
+    </div>
+  </div>`;
+  document.body.appendChild(wrap);
+  const err = wrap.querySelector('#tErr');
+  function validate(st,ed){ if(!st||!ed){err.style.display='block';err.textContent='请完整选择时间';return false;} if(ed<=st){err.style.display='block';err.textContent='结束时间需晚于开始时间';return false;} err.style.display='none'; return true; }
+  wrap.querySelector('#btnCancel').onclick=()=>document.body.removeChild(wrap);
+  wrap.querySelector('#btnOk').onclick=()=>{
+    const st=wrap.querySelector('#tStart').value, ed=wrap.querySelector('#tEnd').value, nm=(wrap.querySelector('#nameInput').value||'').trim()||'未命名行动';
+    if(!validate(st,ed)) return;
+    const list = appState.custom[dayStr]||[]; const ci = list.find(x=>x.id===effId);
+    if(ci){ ci.start=st; ci.end=ed; ci.title=nm; appState.custom[dayStr]=list; }
+    else{ appState.names[dayStr]=appState.names[dayStr]||{}; appState.names[dayStr][effId]=nm; setOverride(dayStr, effId, st, ed); }
+    persist(); renderAll(); document.body.removeChild(wrap);
+  };
+}
+function openCreateDialog(dayStr){
+  const wrap = document.createElement('div');
+  wrap.className='modal-mask';
+  wrap.innerHTML = `<div class="modal-card">
+    <div style="font-size:22px;font-weight:800;margin-bottom:10px;">添加行动</div>
+    <div class="row" style="margin-bottom:8px;"><input id="name" class="timeInput nameInput" placeholder="例如：自定义行动"></div>
+    <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
+      <input id="start" type="time" class="timeInput">
+      <span>—</span>
+      <input id="end" type="time" class="timeInput">
+    </div>
+    <div id="err" class="danger" style="margin-top:8px;display:none;"></div>
+    <div class="modal-actions">
+      <button id="cancel" class="btn">取消</button>
+      <button id="ok" class="btn primary">添加</button>
+    </div>
+  </div>`;
+  document.body.appendChild(wrap);
+  const err = wrap.querySelector('#err');
+  function validate(st,ed){ if(!st||!ed){err.style.display='block';err.textContent='请完整选择时间';return false;} if(ed<=st){err.style.display='block';err.textContent='结束时间需晚于开始时间';return false;} err.style.display='none'; return true; }
+  wrap.querySelector('#cancel').onclick=()=>document.body.removeChild(wrap);
+  wrap.querySelector('#ok').onclick=()=>{
+    const name=(wrap.querySelector('#name').value||'').trim()||'未命名行动';
+    const st=wrap.querySelector('#start').value, ed=wrap.querySelector('#end').value;
+    if(!validate(st,ed)) return;
+    appState.custom[dayStr]=appState.custom[dayStr]||[];
+    appState.custom[dayStr].push({ id:'custom_'+Date.now(), title:name, start:st, end:ed });
+    persist(); renderAll(); document.body.removeChild(wrap);
+  };
+}
+
+/* ===== Persist / Save / Import / Export ===== */
+function persist(){ saveJSON(LS_KEY, appState); refreshSaveButton(); }
+document.getElementById('saveBtn').addEventListener('click', ()=>{
+  if(anyConflicts()){ alert('仍存在时间冲突，无法保存'); return; }
+  saveJSON(LS_SAVED, snapshot()); refreshSaveButton();
+});
+document.getElementById('resetBtn').addEventListener('click', ()=>{
+  if(confirm('重置将清除你的选择、编辑与完成状态，确定？')){
+    appState = {selected:{"2025-09-18":null,"2025-09-19":null}, nights:{"2025-09-18":false,"2025-09-19":false}, done:{}, times:{}, custom:{}, removed:{}, names:{}};
+    persist(); renderAll();
+  }
+});
+// Export / Import
+(function(){
+  const btnDL = document.getElementById('btnDownloadJSON');
+  const btnFile = document.getElementById('btnImportJSON');
+  const fileInput = document.getElementById('fileJson');
+  const hint = document.getElementById('importHint');
+  function exportAllLocalStorage(){
+    const data = {}; for(let i=0;i<localStorage.length;i++){ const k=localStorage.key(i); data[k]=localStorage.getItem(k); }
+    return { __type:"HKTripBackup", __ver:3, __ts: Date.now(), payload: data };
+  }
+  function importAllLocalStorage(pkg, mode){
+    if(!pkg || pkg.__type!=="HKTripBackup") throw new Error("JSON 文件格式不正确");
+    const kv=pkg.payload||{}; let changed=0;
+    Object.keys(kv).forEach(k=>{ const exists=localStorage.getItem(k); if(mode==='merge' && exists!==null) return; localStorage.setItem(k,kv[k]); changed++; });
+    return changed;
+  }
+  btnDL.addEventListener('click', ()=>{
+    const blob = new Blob([JSON.stringify(exportAllLocalStorage(), null, 2)], {type:'application/json'});
+    const url = URL.createObjectURL(blob); const a=document.createElement('a'); a.href=url; a.download='hktrip_backup.json'; document.body.appendChild(a); a.click(); a.remove(); URL.revokeObjectURL(url);
+  });
+  btnFile.addEventListener('click', ()=> fileInput.click());
+  fileInput.addEventListener('change', ()=>{
+    const f=fileInput.files && fileInput.files[0]; if(!f) return;
+    const reader=new FileReader();
+    reader.onload=()=>{
+      try{
+        const mode=(document.querySelector('input[name="mergeMode"]:checked')||{}).value || 'overwrite';
+        const changed = importAllLocalStorage(JSON.parse(String(reader.result||'')), mode);
+        appState = loadJSON(LS_KEY, appState); renderAll();
+        hint.className='muted'; hint.textContent = `已导入：写入 ${changed} 项。`;
+      }catch(e){ hint.className='danger'; hint.textContent='JSON 导入失败：'+e.message; }
+      finally{ fileInput.value=''; }
+    };
+    reader.onerror=()=>{ hint.className='danger'; hint.textContent='读取文件失败'; };
+    reader.readAsText(f, 'utf-8');
+  });
+})();
+
+/* ===== Choice rules ===== */
+function choosePlan(dayStr, val){
+  const other = (dayStr==="2025-09-18") ? "2025-09-19" : "2025-09-18";
+  if(val==="B"){
+    appState.selected[dayStr]="B"; appState.nights[dayStr]=false;
+    appState.selected[other]="A";  appState.nights[other]=true;
+  }else if(val==="A"){
+    appState.selected[dayStr]="A"; appState.nights[dayStr]=true;
+    appState.selected[other]="B";  appState.nights[other]=false;
+  }else{
+    appState.selected["2025-09-18"]=null; appState.selected["2025-09-19"]=null;
+    appState.nights["2025-09-18"]=false;  appState.nights["2025-09-19"]=false;
+  }
+  persist(); renderAll();
+}
+
+/* ===== Page init ===== */
+function renderAll(){ renderHeader(); renderNow(); renderFull(); refreshSaveButton(); }
+document.addEventListener('DOMContentLoaded', ()=>{
+  // ensure default for 9/18 A is 15:00–16:30
+  const d18 = PLAN.days.find(d=>d.date==="2025-09-18");
+  if(d18){ const s=d18.slots.find(s=>s.id==="slot18"); if(s?.choices?.A) s.choices.A.time=["2025-09-18T15:00:00+08:00","2025-09-18T16:30:00+08:00"]; }
+  renderAll();
+  setInterval(renderAll, 30000);
+});
+</script>
+</body>
+</html>
